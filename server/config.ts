@@ -32,6 +32,12 @@ export const config = {
     ...['localhost', '127.0.0.1', ...lanIps].flatMap((h) => [`http://${h}:5173`, `http://${h}:${port}`]),
   ]),
   logLevel: env.LOG_LEVEL || 'info',
+  /** Session cookie gets the Secure flag when the app is served via HTTPS */
+  secureCookies: appUrl.startsWith('https://'),
+  /** Header set by the reverse proxy with the visitor's IP (e.g. X-Real-IP). Empty = use the socket address. */
+  proxyIpHeader: env.PROXY_IP_HEADER?.trim() || '',
+  /** Optional shared secret the proxy sends in X-Proxy-Secret; the IP header is trusted only if it matches. */
+  proxySecret: env.PROXY_SECRET || '',
   dataDir: path.resolve(env.DATA_DIR || './data'),
   staticDir: path.resolve(import.meta.dirname, '../dist'),
 

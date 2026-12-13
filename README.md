@@ -4,7 +4,9 @@ Live quiz app for groups, classes and events. The host shows the questions on a 
 on their phones or in a browser window, using a game PIN or QR code and **without an account**.
 Creating, sharing and hosting quizzes requires an account.
 
-The app runs locally on your computer and is tested via `localhost`.
+For development it runs locally and is tested via `localhost` – no configuration file needed.
+For hosting, a container image and a compose file for running behind a TLS reverse proxy are included
+(see [Container deployment](#container-deployment)).
 
 > **Language convention:** everything in this project (code, comments, docs, logs, tests) is in English.
 > Only text that users see in the browser is German (Swiss spelling).
@@ -49,6 +51,74 @@ npm start            # → http://localhost:3000
 ```
 
 This serves the built frontend without development tooling.
+
+## Container deployment
+
+The repository contains everything to build and run the app as a container behind a TLS reverse proxy.
+It contains **no** real configuration: secrets, hostnames and the database always stay outside Git.
+
+| File | Purpose |
+| --- | --- |
+| `Dockerfile` | Two-stage image on `node:24-slim`; runs as user `node` (uid 1000), data in the volume `/data` |
+| `deploy/compose.yaml` | Service definition: no published ports, read-only filesystem, all capabilities dropped |
+| `deploy/env.example` | Template for `deploy/.env` (compose variables: `APP_URL`, `APP_NETWORK`, `DATA_DIR`) |
+| `deploy/blitzquiz.env.example` | Template for `deploy/blitzquiz.env` (container settings, e.g. `REGISTRATION`, `PROXY_SECRET`) |
+
+### Build and start
+
+```bash
+# 1. Build the image (the name matches compose.yaml; pull_policy: never prevents pulling a foreign image)
+docker build -t localhost/blitzquiz:latest .
+
+# 2. Create the configuration from the templates (both files are gitignored)
+cp deploy/env.example deploy/.env
+cp deploy/blitzquiz.env.example deploy/blitzquiz.env
+chmod 600 deploy/.env deploy/blitzquiz.env
+#    then edit both files and replace the placeholders
+
+# 3. Create the data directory: owned by uid/gid 1000 (user "node" in the image), mode 700
+mkdir -p deploy/data && sudo chown 1000:1000 deploy/data && chmod 700 deploy/data
+
+# 4. The external network shared with the reverse proxy must exist (name = APP_NETWORK)
+docker network create app-blitzquiz      # only if it does not exist yet
+
+# 5. Start and read the one-time setup link from the container log
+docker compose -f deploy/compose.yaml up -d
+docker logs blitzquiz
+```
+
+Podman works the same way (`podman build`, `podman compose`).
+
+**The setup link is printed only in the container log** (`docker logs blitzquiz`), and only as long as no admin
+account exists. Open it via the public address, create the admin account, and the link becomes invalid.
+
+The container keeps all data in the host directory `DATA_DIR` (SQLite database including its `-wal`/`-shm`
+files and images). To back it up, stop the container (`docker compose -f deploy/compose.yaml stop`), copy the
+whole directory to a safe place outside the repository, and start the container again. Keep backups private:
+they contain password hashes and sessions.
+
+### Reverse proxy and client IP
+
+- The container publishes **no ports**. Only containers on the network `APP_NETWORK` can reach port 3000 –
+  that network should contain nothing except the reverse proxy.
+- The proxy terminates TLS and forwards requests to `http://blitzquiz:3000`. WebSockets (`/ws`) must be passed through.
+- The proxy must **overwrite** `X-Real-IP` with the visitor's address. `compose.yaml` sets `PROXY_IP_HEADER=X-Real-IP`,
+  so rate limits and audit logs use that address. The header is used only if it contains exactly one IP address;
+  otherwise the socket address is used.
+- `X-Forwarded-For` is **never** trusted (a client can prepend fake addresses), and Fastify's `trustProxy` is disabled.
+- **Trusting `X-Real-IP` without `PROXY_SECRET` is acceptable only while the app network contains nothing except the
+  reverse proxy.** Any other container on that network could otherwise send a forged `X-Real-IP` and bypass the
+  rate limits. The app logs a warning at startup in this mode.
+- For additional protection set `PROXY_SECRET` in `deploy/blitzquiz.env` and configure the proxy to send the same
+  value in an `X-Proxy-Secret` header. The secret is compared in constant time; requests without it fall back to the
+  socket address.
+- With an `https://` `APP_URL`, the session cookie automatically gets the `Secure` flag.
+
+### What stays out of Git
+
+`.gitignore` excludes `.env`, `.env.*`, `deploy/.env`, `deploy/blitzquiz.env`, `data/`, `*.db`, `*.db-wal` and
+`*.db-shm`; only the `*.example` templates are committed. `.dockerignore` keeps the same files out of the image
+build context. Never commit real hostnames, IP addresses, secrets, setup/invite/reset links or database files.
 
 ## Commands
 
@@ -124,6 +194,9 @@ Earlier versions stored data in JSON files. These are imported automatically on 
 - **Input** is validated and sanitized on the server; players see solutions only after the time is up, and only the server computes points
 - **Images:** type detection from the file signature, metadata (e.g. GPS position) is removed, max. 5 MB and 8192 × 8192 pixels
 - **Limits:** quotas for users, quizzes and image storage; rate limits for registration, uploads, PIN guessing and connections
+- **Client IP:** taken from the socket by default; behind a reverse proxy only from a single-IP `X-Real-IP` header
+  (optionally secured with `PROXY_SECRET`), never from `X-Forwarded-For` (see [Reverse proxy and client IP](#reverse-proxy-and-client-ip))
+- With an `https://` address the session cookie also gets the `Secure` flag
 - By default the app is only reachable from this computer (`127.0.0.1`); in LAN test mode also from the local network.
 
 ## Tech stack
@@ -145,12 +218,15 @@ server/            Backend
   store.ts         Quizzes and images
   legacy.ts        One-time import of old JSON data
   auth.ts          Password hashing, secrets, cookies
+  clientip.ts      Client IP from the socket or a trusted proxy header
   images.ts        Image validation and metadata removal
   game.ts          Game logic    ws.ts  Real-time connections
   *.test.ts        Unit tests
 shared/types.ts    Shared types, limits, password rules, protocol
 web/src/           Frontend (Svelte 5)
 scripts/           Dev start, LAN mode, end-to-end test, emergency reset, backup
+deploy/            compose.yaml and configuration templates for the container
+Dockerfile         Container image
 data/              Local data (created on first start, not in Git)
 ```
 

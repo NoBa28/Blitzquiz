@@ -106,6 +106,9 @@ export function parseCookies(header: string | undefined): Record<string, string>
 
 export const SESSION_COOKIE = 'bq_session';
 
-export function sessionCookie(token: string, maxAgeSec: number): string {
-  return [`${SESSION_COOKIE}=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${maxAgeSec}`].join('; ');
+/** The Secure flag is added when the app runs on HTTPS (see config.secureCookies). */
+export function sessionCookie(token: string, maxAgeSec: number, secure = false): string {
+  const parts = [`${SESSION_COOKIE}=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${maxAgeSec}`];
+  if (secure) parts.push('Secure');
+  return parts.join('; ');
 }

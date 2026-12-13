@@ -1,0 +1,14 @@
+# Keep secrets, local data and build output out of the image build context
+.git
+node_modules
+dist
+data
+**/data
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+deploy/.env
+deploy/*.env
+*.log

@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Accounts, User } from '../accounts.ts';
 import { parseCookies, SESSION_COOKIE } from '../auth.ts';
+import { createClientIpResolver, type ClientIpResolver } from '../clientip.ts';
 import type { Config } from '../config.ts';
 import type { GameRegistry } from '../games.ts';
 import { RateLimiter } from '../ratelimit.ts';
@@ -19,11 +20,15 @@ export class Context {
 
   private readonly userCache = new WeakMap<FastifyRequest, User | null>();
 
+  /** Client IP for rate limits, audit logs and WebSockets (see clientip.ts). Never use req.ip directly. */
+  readonly clientIp: ClientIpResolver;
+
   constructor(config: Config, accounts: Accounts, store: Store, games: GameRegistry) {
     this.config = config;
     this.accounts = accounts;
     this.store = store;
     this.games = games;
+    this.clientIp = createClientIpResolver({ proxyIpHeader: config.proxyIpHeader, proxySecret: config.proxySecret });
     const hour = 60 * 60_000;
     this.limits = {
       loginIp: new RateLimiter(10, 15 * 60_000),
@@ -34,6 +39,10 @@ export class Context {
       upload: new RateLimiter(config.uploadsPerHour, hour),
       reset: new RateLimiter(10, 15 * 60_000),
     };
+  }
+
+  ip(req: FastifyRequest): string {
+    return this.clientIp(req);
   }
 
   sessionToken(req: FastifyRequest): string | undefined {
@@ -60,6 +69,6 @@ export class Context {
 
   /** Logs security-relevant events consistently. */
   audit(req: FastifyRequest, event: string, details: Record<string, unknown> = {}) {
-    req.log.info({ audit: event, ip: req.ip, userId: this.user(req)?.id, ...details }, `audit: ${event}`);
+    req.log.info({ audit: event, ip: this.ip(req), userId: this.user(req)?.id, ...details }, `audit: ${event}`);
   }
 }

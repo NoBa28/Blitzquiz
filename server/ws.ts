@@ -3,6 +3,7 @@ import type { WebSocket } from 'ws';
 import { quizProblems, type ClientMessage, type ErrorCode, type ServerMessage } from '../shared/types.ts';
 import type { Accounts, User } from './accounts.ts';
 import { parseCookies, SESSION_COOKIE } from './auth.ts';
+import type { ClientIpResolver } from './clientip.ts';
 import type { Config } from './config.ts';
 import type { Client, Game } from './game.ts';
 import type { GameRegistry } from './games.ts';
@@ -21,6 +22,8 @@ interface Deps {
   store: Store;
   /** Counts wrong PIN attempts per IP (shared with the HTTP API). */
   pinLimiter: RateLimiter;
+  /** Resolves the client IP (socket address or trusted proxy header) */
+  clientIp: ClientIpResolver;
 }
 
 /** Browsers always send an Origin header with WebSockets and state-changing requests. */
@@ -29,7 +32,7 @@ export function isAllowedOrigin(config: Config, origin: string | undefined): boo
 }
 
 export async function registerWebSocket(app: FastifyInstance, deps: Deps): Promise<void> {
-  const { config, accounts, games, store, pinLimiter } = deps;
+  const { config, accounts, games, store, pinLimiter, clientIp } = deps;
   const perIp = new Map<string, number>();
   let total = 0;
 
@@ -42,13 +45,13 @@ export async function registerWebSocket(app: FastifyInstance, deps: Deps): Promi
         if (!isAllowedOrigin(config, req.headers.origin)) {
           return reply.code(403).send({ error: 'forbidden_origin' });
         }
-        if (total >= config.socketsTotal || (perIp.get(req.ip) ?? 0) >= config.socketsPerIp) {
+        if (total >= config.socketsTotal || (perIp.get(clientIp(req)) ?? 0) >= config.socketsPerIp) {
           return reply.code(429).send({ error: 'too_many_connections' });
         }
       },
     },
     (socket: WebSocket, req) => {
-      const ip = req.ip;
+      const ip = clientIp(req);
       const sessionToken = parseCookies(req.headers.cookie)[SESSION_COOKIE];
       total++;
       perIp.set(ip, (perIp.get(ip) ?? 0) + 1);

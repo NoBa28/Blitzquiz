@@ -1,0 +1,46 @@
+# Blitzquiz behind a TLS reverse proxy (single-app deployment).
+#
+# Preparation (see README, "Container deployment"):
+#   cp deploy/env.example deploy/.env                      # values for ${...} below
+#   cp deploy/blitzquiz.env.example deploy/blitzquiz.env   # container settings, chmod 600
+#   docker build -t localhost/blitzquiz:latest .
+#   docker compose -f deploy/compose.yaml up -d
+#
+# Only the reverse proxy may reach this container: it shares the external network ${APP_NETWORK}
+# and no port is published on the host.
+services:
+  blitzquiz:
+    image: localhost/blitzquiz:latest
+    # Never pull: a pull could fetch someone else's image with the same name
+    pull_policy: never
+    container_name: blitzquiz
+    restart: unless-stopped
+    # Not in the repository: copied from blitzquiz.env.example, chmod 600, never committed
+    env_file: ./blitzquiz.env
+    environment:
+      HOST: 0.0.0.0
+      DATA_DIR: /data
+      PORT: "3000"
+      APP_URL: ${APP_URL:?set APP_URL in deploy/.env}
+      # The reverse proxy overwrites X-Real-IP with the visitor address. PROXY_SECRET is optional and
+      # belongs in blitzquiz.env, never in this file.
+      PROXY_IP_HEADER: X-Real-IP
+    expose:
+      - "3000"
+    volumes:
+      # Host directory (owned by uid/gid 1000, mode 700); SQLite creates its -wal/-shm files next to the database
+      - ${DATA_DIR:?set DATA_DIR in deploy/.env}:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - app
+
+networks:
+  app:
+    name: ${APP_NETWORK:?set APP_NETWORK in deploy/.env}
+    external: true

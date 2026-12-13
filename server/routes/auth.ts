@@ -13,11 +13,11 @@ export async function authRoutes(app: FastifyInstance, ctx: Context): Promise<vo
 
   async function startSession(reply: FastifyReply, user: User) {
     const { token, maxAgeSec } = await accounts.createSession(user.id);
-    reply.header('Set-Cookie', sessionCookie(token, maxAgeSec));
+    reply.header('Set-Cookie', sessionCookie(token, maxAgeSec, config.secureCookies));
   }
 
   const clearSession = (reply: FastifyReply) =>
-    reply.header('Set-Cookie', sessionCookie('', 0));
+    reply.header('Set-Cookie', sessionCookie('', 0, config.secureCookies));
 
   app.get('/api/auth/me', async (req): Promise<MeResponse> => {
     const user = ctx.user(req);
@@ -39,7 +39,7 @@ export async function authRoutes(app: FastifyInstance, ctx: Context): Promise<vo
       return reply.code(403).send({ error: 'Für die Registrierung brauchst du einen gültigen Einladungslink.' });
     if (accounts.countUsers() >= config.maxUsers)
       return reply.code(503).send({ error: 'Es können zurzeit keine neuen Konten erstellt werden.' });
-    if (!ctx.limits.register.hit(req.ip))
+    if (!ctx.limits.register.hit(ctx.ip(req)))
       return reply.code(429).send({ error: 'Zu viele Registrierungen. Bitte versuche es später wieder.' });
 
     // The invite is consumed atomically when the account is created
@@ -58,19 +58,19 @@ export async function authRoutes(app: FastifyInstance, ctx: Context): Promise<vo
   app.post('/api/auth/login', async (req, reply) => {
     const { username, password } = body(req);
     const userKey = typeof username === 'string' ? username.trim().toLowerCase().slice(0, 64) : '';
-    if (ctx.limits.loginIp.isBlocked(req.ip) || ctx.limits.loginUser.isBlocked(userKey)) {
+    if (ctx.limits.loginIp.isBlocked(ctx.ip(req)) || ctx.limits.loginUser.isBlocked(userKey)) {
       ctx.audit(req, 'login_blocked', { username: userKey });
       return reply.code(429).send({ error: 'Zu viele Fehlversuche. Bitte warte 15 Minuten.' });
     }
     const user = await accounts.verifyLogin(username, password);
     if (!user) {
-      ctx.limits.loginIp.hit(req.ip);
+      ctx.limits.loginIp.hit(ctx.ip(req));
       ctx.limits.loginUser.hit(userKey);
       ctx.audit(req, 'login_failed', { username: userKey });
       // Deliberately the same message for "unknown", "wrong" and "disabled": no probing of accounts
       return reply.code(401).send({ error: 'Benutzername oder Passwort ist falsch.' });
     }
-    ctx.limits.loginIp.reset(req.ip);
+    ctx.limits.loginIp.reset(ctx.ip(req));
     ctx.limits.loginUser.reset(userKey);
     // New session on every login (protection against session fixation); a possible old one is discarded
     await accounts.revokeSession(ctx.sessionToken(req));
@@ -120,7 +120,7 @@ export async function authRoutes(app: FastifyInstance, ctx: Context): Promise<vo
 
   // ------------------------------------------------------ Password reset
   app.post('/api/auth/reset', async (req, reply) => {
-    if (!ctx.limits.reset.hit(req.ip))
+    if (!ctx.limits.reset.hit(ctx.ip(req)))
       return reply.code(429).send({ error: 'Zu viele Versuche. Bitte warte 15 Minuten.' });
     const { token, password } = body(req);
     const user = await accounts.resetPassword(token, password);
@@ -133,7 +133,7 @@ export async function authRoutes(app: FastifyInstance, ctx: Context): Promise<vo
   app.post('/api/setup', async (req, reply) => {
     const { token, username, password } = body(req);
     if (!ctx.setupToken) return reply.code(404).send({ error: 'Die Einrichtung ist bereits abgeschlossen.' });
-    if (!ctx.limits.reset.hit(req.ip))
+    if (!ctx.limits.reset.hit(ctx.ip(req)))
       return reply.code(429).send({ error: 'Zu viele Versuche. Bitte warte 15 Minuten.' });
     if (typeof token !== 'string' || !safeEqual(token, ctx.setupToken)) {
       ctx.audit(req, 'setup_failed');

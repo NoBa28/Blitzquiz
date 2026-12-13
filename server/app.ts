@@ -8,6 +8,7 @@ import { AccountError, Accounts } from './accounts.ts';
 import { databaseFile, openDatabase } from './db.ts';
 import { importLegacyJson } from './legacy.ts';
 import { BusyError, newSecret } from './auth.ts';
+import { proxyTrustWarning } from './clientip.ts';
 import type { Config } from './config.ts';
 import { GameRegistry } from './games.ts';
 import { adminRoutes } from './routes/admin.ts';
@@ -54,6 +55,8 @@ export async function buildApp(config: Config) {
   await accounts.init();
   const games = new GameRegistry(config.appUrl);
   const ctx = new Context(config, accounts, store, games);
+  const trustWarning = proxyTrustWarning({ proxyIpHeader: config.proxyIpHeader, proxySecret: config.proxySecret });
+  if (trustWarning) app.log.warn(trustWarning);
 
   // First-time setup: as long as there is no admin, a one-time link is written to the log.
   if (!accounts.hasAdmin()) {
@@ -147,7 +150,7 @@ export async function buildApp(config: Config) {
   // ------------------------------------------------------------ WebSocket
   await app.register(fastifyWebsocket, { options: { maxPayload: 16 * 1024, perMessageDeflate: false } });
   await app.register(async (scope) =>
-    registerWebSocket(scope, { config, accounts, games, store, pinLimiter: ctx.limits.pin }),
+    registerWebSocket(scope, { config, accounts, games, store, pinLimiter: ctx.limits.pin, clientIp: ctx.clientIp }),
   );
 
   // ---------------------------------------------------- Frontend (SPA)

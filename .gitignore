@@ -1,5 +1,19 @@
+# Dependencies and build output
 node_modules/
 dist/
-data/
-.env
 *.log
+
+# Secrets: environment files are never committed – only the *.example templates
+.env
+.env.*
+!.env.example
+deploy/.env
+deploy/blitzquiz.env
+!deploy/env.example
+!deploy/blitzquiz.env.example
+
+# Local data: SQLite database (incl. WAL/SHM side files), images, backups
+data/
+*.db
+*.db-wal
+*.db-shm

@@ -62,11 +62,11 @@ export async function quizRoutes(app: FastifyInstance, ctx: Context): Promise<vo
   // ------------------------------------------------------------------ Public
 
   app.get<{ Params: { pin: string } }>('/api/games/:pin', async (req, reply) => {
-    if (ctx.limits.pin.isBlocked(req.ip))
+    if (ctx.limits.pin.isBlocked(ctx.ip(req)))
       return reply.code(429).send({ error: 'Zu viele Versuche. Bitte warte ein paar Minuten.' });
     const game = ctx.games.get(req.params.pin);
     if (!game) {
-      ctx.limits.pin.hit(req.ip);
+      ctx.limits.pin.hit(ctx.ip(req));
       return reply.code(404).send({ error: 'Kein Spiel mit dieser PIN gefunden.' });
     }
     return { pin: game.pin, title: game.quiz.title, locked: game.locked, started: game.phase !== 'lobby' };
